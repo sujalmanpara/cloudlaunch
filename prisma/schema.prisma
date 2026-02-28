@@ -1,0 +1,294 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ──── Auth ────
+
+model User {
+  id                  String         @id @default(cuid())
+  name                String?
+  email               String?        @unique
+  emailVerified       DateTime?
+  image               String?
+  role                String         @default("user") // user | admin
+  onboardingCompleted Boolean        @default(false)
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  accounts      Account[]
+  sessions      Session[]
+  agents        Agent[]
+  servers       Server[]
+  subscriptions Subscription[]
+  apiKeys       ApiKey[]
+  affiliate     Affiliate?
+  notifications Notification[]
+  tickets       SupportTicket[]
+  usageRecords  UsageRecord[]
+  teamMembers   TeamMember[]
+  ownedTeams    Team[]           @relation("TeamOwner")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ──── Core ────
+
+model Agent {
+  id        String   @id @default(cuid())
+  userId    String
+  name      String
+  status    String   @default("stopped") // running | stopped | deploying | error
+  serverId  String?
+  version   String   @default("1.0.0")
+  config    Json     @default("{}")
+  channels  Json     @default("[]")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  server      Server?      @relation(fields: [serverId], references: [id])
+  deployments Deployment[]
+  usageRecords UsageRecord[]
+  backups     Backup[]
+
+  @@index([userId])
+}
+
+model Server {
+  id              String    @id @default(cuid())
+  userId          String
+  provider        String    // hetzner | digitalocean | vultr
+  ip              String?
+  region          String
+  specs           Json      @default("{}")
+  status          String    @default("provisioning") // provisioning | active | error | destroyed
+  lastHealthCheck DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agents Agent[]
+
+  @@index([userId])
+}
+
+model Deployment {
+  id          String    @id @default(cuid())
+  agentId     String
+  version     String
+  status      String    @default("pending") // pending | building | deploying | success | failed
+  logs        String?   @db.Text
+  startedAt   DateTime  @default(now())
+  completedAt DateTime?
+
+  agent Agent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId])
+}
+
+// ──── Billing ────
+
+model Subscription {
+  id               String   @id @default(cuid())
+  userId           String
+  stripeId         String   @unique
+  plan             String   // free | starter | pro | business
+  status           String   // active | canceled | past_due | trialing
+  currentPeriodEnd DateTime
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ──── API Keys ────
+
+model ApiKey {
+  id          String    @id @default(cuid())
+  userId      String
+  name        String
+  keyHash     String    @unique
+  prefix      String    // first 8 chars for display
+  permissions Json      @default("[]")
+  lastUsed    DateTime?
+  createdAt   DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ──── Affiliate ────
+
+model Affiliate {
+  id          String  @id @default(cuid())
+  userId      String  @unique
+  code        String  @unique
+  earnings    Float   @default(0)
+  payoutTotal Float   @default(0)
+  createdAt   DateTime @default(now())
+
+  user   User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clicks AffiliateClick[]
+}
+
+model AffiliateClick {
+  id          String   @id @default(cuid())
+  affiliateId String
+  ip          String?
+  referrer    String?
+  converted   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  affiliate Affiliate @relation(fields: [affiliateId], references: [id], onDelete: Cascade)
+
+  @@index([affiliateId])
+}
+
+// ──── Notifications ────
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  type      String   // deployment | billing | alert | system
+  title     String
+  body      String
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ──── Support ────
+
+model SupportTicket {
+  id        String   @id @default(cuid())
+  userId    String
+  subject   String
+  status    String   @default("open") // open | in_progress | resolved | closed
+  priority  String   @default("normal") // low | normal | high | urgent
+  messages  Json     @default("[]")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ──── Usage ────
+
+model UsageRecord {
+  id         String   @id @default(cuid())
+  userId     String
+  agentId    String?
+  metric     String   // cpu | memory | bandwidth | storage
+  value      Float
+  recordedAt DateTime @default(now())
+
+  user  User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agent Agent? @relation(fields: [agentId], references: [id])
+
+  @@index([userId, recordedAt])
+  @@index([agentId])
+}
+
+// ──── Blog ────
+
+model BlogPost {
+  id          String    @id @default(cuid())
+  slug        String    @unique
+  title       String
+  excerpt     String?
+  content     String    @db.Text
+  published   Boolean   @default(false)
+  publishedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+// ──── Backups ────
+
+model Backup {
+  id          String   @id @default(cuid())
+  agentId     String
+  size        BigInt   @default(0) // bytes
+  status      String   @default("pending") // pending | in_progress | completed | failed
+  downloadUrl String?
+  createdAt   DateTime @default(now())
+
+  agent Agent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId])
+}
+
+// ──── Teams ────
+
+model Team {
+  id        String   @id @default(cuid())
+  name      String
+  ownerId   String
+  plan      String   @default("free")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  owner   User         @relation("TeamOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  members TeamMember[]
+
+  @@index([ownerId])
+}
+
+model TeamMember {
+  id     String @id @default(cuid())
+  teamId String
+  userId String
+  role   String @default("member") // owner | admin | member
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, userId])
+}
